@@ -58,7 +58,7 @@ DEFAULT_AGENT_MODEL_IDS = [
 @dataclass
 class AntigravityProjectInfo:
     project_id: str = ""
-    raw: Dict[str, Any] = field(default_factory=dict)
+    raw: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -69,11 +69,11 @@ class ProjectContext:
     source: str = ""
 
 
-def _client_metadata() -> Dict[str, str]:
+def _client_metadata() -> dict[str, str]:
     return dict(ANTIGRAVITY_CLIENT_METADATA)
 
 
-def build_headers(access_token: str, *, accept: str = "application/json") -> Dict[str, str]:
+def build_headers(access_token: str, *, accept: str = "application/json") -> dict[str, str]:
     return {
         "Content-Type": "application/json",
         "Accept": accept,
@@ -87,11 +87,11 @@ def build_headers(access_token: str, *, accept: str = "application/json") -> Dic
 
 def _post_json(
     url: str,
-    body: Dict[str, Any],
+    body: dict[str, Any],
     access_token: str,
     *,
     timeout: float = 30.0,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     data = json.dumps(body).encode("utf-8")
     request = urllib.request.Request(
         url,
@@ -129,7 +129,7 @@ def load_code_assist(
     metadata = _client_metadata()
     if project_id:
         metadata["duetProject"] = project_id
-    body: Dict[str, Any] = {"metadata": metadata}
+    body: dict[str, Any] = {"metadata": metadata}
     if project_id:
         body["cloudaicompanionProject"] = project_id
     resp = _post_json(f"{endpoint}/v1internal:loadCodeAssist", body, access_token)
@@ -173,8 +173,8 @@ def fetch_available_models(
     *,
     project_id: str = "",
     endpoint: str = ANTIGRAVITY_CODE_ASSIST_ENDPOINT,
-) -> Dict[str, Any]:
-    body: Dict[str, Any] = {}
+) -> dict[str, Any]:
+    body: dict[str, Any] = {}
     if project_id:
         body["project"] = project_id
     return _post_json(f"{endpoint}/v1internal:fetchAvailableModels", body, access_token)
@@ -185,7 +185,7 @@ def fetch_available_models_with_fallbacks(
     *,
     project_id: str = "",
     endpoints: Optional[Iterable[str]] = None,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     last_err: Optional[Exception] = None
     for endpoint in endpoints or ANTIGRAVITY_MODEL_ENDPOINTS:
         try:
@@ -213,8 +213,8 @@ def _model_id_from_value(value: Any) -> str:
     return ""
 
 
-def _ids_from_sort(sort: Dict[str, Any]) -> List[str]:
-    ids: List[str] = []
+def _ids_from_sort(sort: dict[str, Any]) -> list[str]:
+    ids: list[str] = []
     for key in ("modelIds", "model_ids", "models", "modelSorts"):
         value = sort.get(key)
         if isinstance(value, list):
@@ -242,7 +242,7 @@ def _ids_from_sort(sort: Dict[str, Any]) -> List[str]:
     return ids
 
 
-def _is_recommended_sort(sort: Dict[str, Any]) -> bool:
+def _is_recommended_sort(sort: dict[str, Any]) -> bool:
     label = " ".join(
         str(sort.get(key) or "")
         for key in ("name", "displayName", "title", "category", "group")
@@ -250,8 +250,8 @@ def _is_recommended_sort(sort: Dict[str, Any]) -> bool:
     return "recommended" in label
 
 
-def _raw_model_ids(payload: Dict[str, Any]) -> List[str]:
-    ids: List[str] = []
+def _raw_model_ids(payload: dict[str, Any]) -> list[str]:
+    ids: list[str] = []
     models = payload.get("models")
     if isinstance(models, list):
         for item in models:
@@ -261,9 +261,9 @@ def _raw_model_ids(payload: Dict[str, Any]) -> List[str]:
     return ids
 
 
-def filter_agent_model_ids(ids: Iterable[str]) -> List[str]:
+def filter_agent_model_ids(ids: Iterable[str]) -> list[str]:
     seen: set[str] = set()
-    filtered: List[str] = []
+    filtered: list[str] = []
     raw = [str(mid).strip() for mid in ids if str(mid).strip()]
     for mid in raw:
         if mid in seen:
@@ -275,10 +275,10 @@ def filter_agent_model_ids(ids: Iterable[str]) -> List[str]:
     return filtered
 
 
-def parse_agent_model_ids(payload: Dict[str, Any]) -> List[str]:
+def parse_agent_model_ids(payload: dict[str, Any]) -> list[str]:
     """Return the user-facing Antigravity agent model list in display order."""
     sorts = payload.get("agentModelSorts")
-    ordered: List[str] = []
+    ordered: list[str] = []
     if isinstance(sorts, list):
         recommended = [s for s in sorts if isinstance(s, dict) and _is_recommended_sort(s)]
         rest = [s for s in sorts if isinstance(s, dict) and not _is_recommended_sort(s)]
@@ -289,8 +289,7 @@ def parse_agent_model_ids(payload: Dict[str, Any]) -> List[str]:
         default_id = str(payload.get("defaultAgentModelId") or "").strip()
         if default_id:
             ordered.append(default_id)
-        for mid in DEFAULT_AGENT_MODEL_IDS:
-            ordered.append(mid)
+        ordered.extend(DEFAULT_AGENT_MODEL_IDS)
         ordered.extend(_raw_model_ids(payload))
 
     filtered = filter_agent_model_ids(ordered)
@@ -307,7 +306,7 @@ def retrieve_user_quota_antigravity(
     *,
     project_id: str = "",
     endpoint: str = ANTIGRAVITY_CODE_ASSIST_ENDPOINT,
-) -> "List[QuotaBucket]":
+) -> list[QuotaBucket]:
     """Fetch quota buckets for the Antigravity provider.
 
     Same ``v1internal:retrieveUserQuota`` endpoint as ``/gquota``,
@@ -315,13 +314,13 @@ def retrieve_user_quota_antigravity(
     """
     from agent.google_code_assist import QuotaBucket
 
-    body: Dict[str, Any] = {}
+    body: dict[str, Any] = {}
     if project_id:
         body["project"] = project_id
     url = f"{endpoint}/v1internal:retrieveUserQuota"
     resp = _post_json(url, body, access_token)
     raw_buckets = resp.get("buckets") or []
-    buckets: List[QuotaBucket] = []
+    buckets: list[QuotaBucket] = []
     if not isinstance(raw_buckets, list):
         return buckets
     for b in raw_buckets:
@@ -342,9 +341,9 @@ def retrieve_user_quota_summary_antigravity(
     *,
     project_id: str = "",
     endpoint: str = ANTIGRAVITY_CODE_ASSIST_ENDPOINT,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Fetch Antigravity quota summary groups used by the CLI /usage view."""
-    body: Dict[str, Any] = {}
+    body: dict[str, Any] = {}
     if project_id:
         body["project"] = project_id
     url = f"{endpoint}/v1internal:retrieveUserQuotaSummary"

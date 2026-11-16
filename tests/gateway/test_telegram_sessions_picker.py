@@ -553,7 +553,7 @@ async def test_resume_to_session_id_dispatches_call(tmp_path):
     runner._clear_conversation_scope = lambda session_key, *, reason: None
     result = await runner._resume_to_session_id(
         session_key="k",
-        source=SimpleNamespace(platform=Platform.TELEGRAM),
+        source=SimpleNamespace(platform=Platform.TELEGRAM, chat_id="test-chat", thread_id=None, chat_type="group"),
         target_id="s1",
         name="Old session",
     )
