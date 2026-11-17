@@ -17,6 +17,7 @@ import time
 import types
 from contextlib import nullcontext
 from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
@@ -224,6 +225,7 @@ async def test_send_sessions_picker_stores_state_and_sends(telegram_adapter):
     assert state["page"] == 0
     assert state["awaiting_query"] is False
     assert state["on_session_selected"] is on_selected
+    assert state["msg_id"] == result.message_id
     # Bot received exactly one message with markup
     assert len(telegram_adapter._bot.sent) == 1
     sent = telegram_adapter._bot.sent[0]
@@ -389,14 +391,16 @@ async def test_search_input_filters_sessions(telegram_adapter):
         _FakeQuery(chat_id=42), "ss", "42"
     )
     result = await telegram_adapter.handle_sessions_picker_search_input(
-        "42", "hermes"
+        "42", "hermes", user_id="42"
     )
     # We sent one new message (the filtered results)
-    assert result is None  # we sent the message ourselves
+    assert result == ""  # consumed; the results were sent by the adapter
     state = telegram_adapter._session_picker_state["42"]
     assert state["query"] == "hermes"
     assert state["awaiting_query"] is False
     assert state["page"] == 0
+    assert state["sessions"] == [sessions[0], sessions[2]]
+    assert state["msg_id"] == 2
     # The last sent message is the filtered header
     last = telegram_adapter._bot.sent[-1]
     assert "hermes" in last["text"].lower()
@@ -418,7 +422,7 @@ async def test_search_input_cancelled_on_slash(telegram_adapter):
         _FakeQuery(chat_id=42), "ss", "42"
     )
     result = await telegram_adapter.handle_sessions_picker_search_input(
-        "42", "/help"
+        "42", "/help", user_id="42"
     )
     assert result is None  # passed through
     # State no longer awaiting
@@ -439,12 +443,98 @@ async def test_search_input_no_match_reports_via_message(telegram_adapter):
         _FakeQuery(chat_id=42), "ss", "42"
     )
     result = await telegram_adapter.handle_sessions_picker_search_input(
-        "42", "kubernetes"
+        "42", "kubernetes", user_id="42"
     )
     # Returns confirmation string for the caller to log
     assert "no matches" in (result or "").lower()
     # And we sent a message anyway
     assert any("No matches" in s["text"] for s in telegram_adapter._bot.sent)
+
+
+async def _open_search_for_message_test(telegram_adapter, *, thread_id="17"):
+    async def on_selected(*_args):
+        return "resumed"
+
+    cast(Any, on_selected).prompt_authority = {
+        "requester_id": "12345", "requester_name": "Test", "chat_type": "group", "approvers": [],
+    }
+    await telegram_adapter.send_sessions_picker(
+        chat_id="42", sessions=[{"id": "a", "title": "Hermes", "preview": ""}],
+        session_key="key", on_session_selected=on_selected, metadata={"thread_id": thread_id},
+    )
+    await telegram_adapter._handle_sessions_picker_callback(_FakeQuery(chat_id=42), "ss", "42")
+
+
+def _text_update(*, user_id: str, thread_id: str, text: str = "hermes"):
+    message = SimpleNamespace(
+        text=text,
+        chat=SimpleNamespace(id=42, type="supergroup"),
+        from_user=SimpleNamespace(id=user_id, username="tester"),
+        message_thread_id=thread_id,
+        is_topic_message=True,
+    )
+    return SimpleNamespace(message=message, update_id=7)
+
+
+def _stub_text_message_path(telegram_adapter):
+    from unittest.mock import AsyncMock, MagicMock
+
+    telegram_adapter._effective_update_message = lambda update: update.message
+    telegram_adapter._is_user_authorized_from_message = lambda _message: True
+    telegram_adapter.consume_vault_code_reply = AsyncMock(return_value=False)
+    telegram_adapter._gate_or_observe = lambda *_args: True
+    telegram_adapter._ensure_forum_commands = AsyncMock()
+    telegram_adapter._build_triggered_event = AsyncMock(return_value=object())
+    telegram_adapter._enqueue_text_event = MagicMock()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("user_id", "thread_id"),
+    [("54321", "17"), ("12345", "99")],
+    ids=["different-user", "different-topic"],
+)
+async def test_search_input_from_another_user_or_topic_is_not_consumed(
+    telegram_adapter, user_id, thread_id,
+):
+    await _open_search_for_message_test(telegram_adapter)
+    _stub_text_message_path(telegram_adapter)
+
+    await telegram_adapter._handle_text_message(
+        _text_update(user_id=user_id, thread_id=thread_id), object()
+    )
+
+    state = telegram_adapter._session_picker_state["42"]
+    assert state["awaiting_query"] is True
+    assert state.get("query") is None
+    telegram_adapter._enqueue_text_event.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_search_input_from_the_picker_owner_is_consumed(telegram_adapter):
+    await _open_search_for_message_test(telegram_adapter)
+    _stub_text_message_path(telegram_adapter)
+
+    await telegram_adapter._handle_text_message(
+        _text_update(user_id="12345", thread_id="17"), object()
+    )
+
+    assert telegram_adapter._session_picker_state["42"]["query"] == "hermes"
+    telegram_adapter._enqueue_text_event.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_expired_picker_does_not_consume_text_search(telegram_adapter):
+    await _open_search_for_message_test(telegram_adapter)
+    telegram_adapter._session_picker_state["42"]["started_at"] = time.time() - 600
+    _stub_text_message_path(telegram_adapter)
+
+    await telegram_adapter._handle_text_message(
+        _text_update(user_id="12345", thread_id="17"), object()
+    )
+
+    assert "42" not in telegram_adapter._session_picker_state
+    telegram_adapter._enqueue_text_event.assert_called_once()
 
 
 # ── TTL eviction ───────────────────────────────────────────────────────
