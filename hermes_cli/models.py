@@ -1558,6 +1558,15 @@ _PROVIDER_CATALOG_FETCHERS: dict[str, Any] = {
 }
 
 
+# ``-free`` slugs the relay still LISTS but no longer serves: the Go-only twin (``ox-alpha-free``)
+# and the promo it delisted without removing from ``/models`` (``deepseek-v4-flash-free``). The
+# live-first keyed Zen/Go pickers filter through this so a stale live listing can never route
+# into a 400/403 (#111749).
+_OPENCODE_FREE_EXCLUDED_MODELS = frozenset(
+    {"ox-alpha-free", "deepseek-v4-flash-free", "x-preview-f-free"}
+)
+
+
 def _catalog_fetcher(normalized: str):
     """The built-in fetcher for *normalized*, else its profile's ``picker_catalog`` hook, else None."""
     fetcher = _PROVIDER_CATALOG_FETCHERS.get(normalized)
