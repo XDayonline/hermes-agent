@@ -202,7 +202,7 @@ def _credentials_lock(timeout_seconds: float = LOCK_TIMEOUT_SECONDS):
             _lock_state.depth = 0
 
 
-_discovered_creds_cache: Dict[str, Any] = {}
+_discovered_creds_cache: dict[str, Any] = {}
 
 
 def _secret_candidates(raw: str) -> list[str]:
@@ -241,12 +241,11 @@ def _candidate_discovery_roots() -> list[Path]:
         ))
 
     home = Path.home()
-    for root in (
+    roots.extend((
         home / ".gemini" / "antigravity-cli",
         home / ".antigravitycli",
         home / ".antigravity",
-    ):
-        roots.append(root)
+    ))
 
     unique: list[Path] = []
     seen: set[str] = set()
@@ -313,7 +312,7 @@ def _iter_discovery_files() -> list[Path]:
     return files
 
 
-def _extract_client_credential_candidates_from_text(content: str) -> list[Tuple[str, str]]:
+def _extract_client_credential_candidates_from_text(content: str) -> list[tuple[str, str]]:
     client_ids = list(dict.fromkeys(match.group(1) for match in _CLIENT_ID_PATTERN.finditer(content)))
     secrets: list[str] = []
     for match in _CLIENT_SECRET_PATTERN.finditer(content):
@@ -322,7 +321,7 @@ def _extract_client_credential_candidates_from_text(content: str) -> list[Tuple[
     return [(client_id, secret) for client_id in client_ids for secret in secrets]
 
 
-def _discover_client_credentials() -> Tuple[str, str]:
+def _discover_client_credentials() -> tuple[str, str]:
     if _discovered_creds_cache.get("resolved"):
         return (
             _discovered_creds_cache.get("client_id", ""),
@@ -370,7 +369,7 @@ def _get_client_secret() -> str:
     return _DEFAULT_CLIENT_SECRET
 
 
-def _iter_client_credential_candidates() -> list[Tuple[str, str]]:
+def _iter_client_credential_candidates() -> list[tuple[str, str]]:
     env_id = (os.getenv(ENV_CLIENT_ID) or "").strip()
     env_secret = (os.getenv(ENV_CLIENT_SECRET) or "").strip()
     if env_id and env_secret:
@@ -378,7 +377,7 @@ def _iter_client_credential_candidates() -> list[Tuple[str, str]]:
 
     _discover_client_credentials()
     cached = _discovered_creds_cache.get("candidates")
-    candidates: list[Tuple[str, str]] = []
+    candidates: list[tuple[str, str]] = []
     if isinstance(cached, list):
         candidates = [
             (str(client_id), str(client_secret))
@@ -426,7 +425,7 @@ def _require_client_secret() -> str:
     return client_secret
 
 
-def _require_client_credentials() -> Tuple[str, str]:
+def _require_client_credentials() -> tuple[str, str]:
     candidates = _iter_client_credential_candidates()
     if not candidates:
         _require_client_id()
@@ -434,7 +433,7 @@ def _require_client_credentials() -> Tuple[str, str]:
     return candidates[0]
 
 
-def _generate_pkce_pair() -> Tuple[str, str]:
+def _generate_pkce_pair() -> tuple[str, str]:
     verifier = secrets.token_urlsafe(64)
     digest = hashlib.sha256(verifier.encode("ascii")).digest()
     challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
@@ -448,7 +447,7 @@ class RefreshParts:
     managed_project_id: str = ""
 
     @classmethod
-    def parse(cls, packed: str) -> "RefreshParts":
+    def parse(cls, packed: str) -> RefreshParts:
         if not packed:
             return cls(refresh_token="")
         parts = packed.split("|", 2)
@@ -475,7 +474,7 @@ class AntigravityCredentials:
     project_id: str = ""
     managed_project_id: str = ""
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         return {
             "refresh": RefreshParts(
                 refresh_token=self.refresh_token,
@@ -488,7 +487,7 @@ class AntigravityCredentials:
         }
 
     @classmethod
-    def from_dict(cls, data: Dict[str, Any]) -> "AntigravityCredentials":
+    def from_dict(cls, data: dict[str, Any]) -> AntigravityCredentials:
         parts = RefreshParts.parse(str(data.get("refresh", "") or ""))
         return cls(
             access_token=str(data.get("access", "") or ""),
@@ -513,7 +512,7 @@ def load_credentials() -> Optional[AntigravityCredentials]:
         with _credentials_lock():
             raw = path.read_text(encoding="utf-8")
         data = json.loads(raw)
-    except (json.JSONDecodeError, OSError, IOError) as exc:
+    except (json.JSONDecodeError, OSError) as exc:
         logger.warning("Failed to read Antigravity OAuth credentials at %s: %s", path, exc)
         return None
     if not isinstance(data, dict):
@@ -565,7 +564,7 @@ def clear_credentials() -> None:
             logger.warning("Failed to remove Antigravity OAuth credentials at %s: %s", path, exc)
 
 
-def _post_form(url: str, data: Dict[str, str], timeout: float) -> Dict[str, Any]:
+def _post_form(url: str, data: dict[str, str], timeout: float) -> dict[str, Any]:
     body = urllib.parse.urlencode(data).encode("ascii")
     request = urllib.request.Request(
         url,
@@ -608,7 +607,7 @@ def exchange_code(
     redirect_uri: str,
     *,
     timeout: float = TOKEN_REQUEST_TIMEOUT_SECONDS,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     last_error: Optional[AntigravityOAuthError] = None
     candidates = _iter_client_credential_candidates()
     if not candidates:
@@ -640,7 +639,7 @@ def refresh_access_token(
     refresh_token: str,
     *,
     timeout: float = TOKEN_REQUEST_TIMEOUT_SECONDS,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     if not refresh_token:
         raise AntigravityOAuthError(
             "Cannot refresh: refresh_token is empty. Re-run OAuth login.",
@@ -689,7 +688,7 @@ def _fetch_user_email(access_token: str, timeout: float = TOKEN_REQUEST_TIMEOUT_
         return ""
 
 
-_refresh_inflight: Dict[str, threading.Event] = {}
+_refresh_inflight: dict[str, threading.Event] = {}
 _refresh_inflight_lock = threading.Lock()
 
 
@@ -762,10 +761,10 @@ class _OAuthCallbackHandler(http.server.BaseHTTPRequestHandler):
     captured_error: Optional[str] = None
     ready: Optional[threading.Event] = None
 
-    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002, N802
+    def log_message(self, format: str, *args: Any) -> None:
         logger.debug("Antigravity OAuth callback: " + format, *args)
 
-    def do_GET(self) -> None:  # noqa: N802
+    def do_GET(self) -> None:
         parsed = urllib.parse.urlparse(self.path)
         if parsed.path != CALLBACK_PATH:
             self.send_response(404)
@@ -792,7 +791,7 @@ class _OAuthCallbackHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.end_headers()
         msg = "Antigravity OAuth complete. You can return to Hermes." if ok else handler_cls.captured_error
-        self.wfile.write(f"<html><body><p>{msg}</p></body></html>".encode("utf-8"))
+        self.wfile.write(f"<html><body><p>{msg}</p></body></html>".encode())
         if handler_cls.ready is not None:
             handler_cls.ready.set()
 
@@ -893,7 +892,7 @@ def start_oauth_flow(
     return creds
 
 
-def run_antigravity_oauth_login_pure() -> Dict[str, Any]:
+def run_antigravity_oauth_login_pure() -> dict[str, Any]:
     creds = start_oauth_flow(
         force_relogin=True,
         project_id=resolve_project_id_from_env(),

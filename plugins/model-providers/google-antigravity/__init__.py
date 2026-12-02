@@ -19,6 +19,7 @@ google_antigravity = ProviderProfile(
     base_url="antigravity-pa://google",
     auth_type="oauth_external",
     supports_health_check=False,
+    picker_group=("google", "Google Gemini", "Google AI Studio (API key)"),
 )
 
 register_provider(google_antigravity)

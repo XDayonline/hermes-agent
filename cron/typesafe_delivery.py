@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import socket
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 from typing import Any, Mapping, Optional
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -204,7 +204,7 @@ def _normalize_response(response: Mapping[str, Any]) -> dict[str, Any]:
             "input_tokens": usage.get("input_tokens"),
             "output_tokens": usage.get("output_tokens"),
         },
-        "evaluated_at": datetime.now(timezone.utc).isoformat(),
+        "evaluated_at": datetime.now(UTC).isoformat(),
     }
 
 
@@ -235,7 +235,7 @@ def evaluate_delivery(
             "provider": "typesafe",
             "status": "not_configured",
             "reason": "missing_api_key",
-            "evaluated_at": datetime.now(timezone.utc).isoformat(),
+            "evaluated_at": datetime.now(UTC).isoformat(),
         }
 
     block = _typesafe_config(config)
@@ -272,7 +272,7 @@ def evaluate_delivery(
         if not isinstance(decoded, Mapping):
             raise ValueError("response is not an object")
         return _normalize_response(decoded)
-    except Exception as exc:  # noqa: BLE001 - provider must never break delivery
+    except Exception as exc:
         logger.warning(
             "TypeSafe delivery judgment failed for cron job %s: %s",
             job.get("id") or "?", _safe_error(exc))
@@ -280,7 +280,7 @@ def evaluate_delivery(
             "provider": "typesafe",
             "status": "error",
             "error_type": _safe_error(exc),
-            "evaluated_at": datetime.now(timezone.utc).isoformat(),
+            "evaluated_at": datetime.now(UTC).isoformat(),
         }
 
 

@@ -41,7 +41,7 @@ import {
   waitForAppReady,
 } from './fixtures'
 import { RealSessionBuilder } from './real-session-builder'
-import { expect, type Page, test } from './test'
+import { expect, test } from './test'
 
 const SESSION_TITLE = 'E2E Warm Resume Jitter Test'
 
@@ -120,7 +120,7 @@ async function setupSeededMockBackend(): Promise<MockBackendFixture> {
   writeEnvFile(sandbox.hermesHome)
 
   // 3. Produce all 16 user/assistant pairs through the real TUI gateway,
-  // AIAgent, mock provider, and SessionDB persistence path before desktop starts.
+  // AIAgent, mock provider, and session-store persistence path before desktop starts.
   const builder = await RealSessionBuilder.start(sandbox.hermesHome)
   try {
     await builder.createSession({ title: SESSION_TITLE, turns: generateSessionTurns() })
@@ -169,7 +169,7 @@ test.afterAll(async () => {
  *   add/remove nodes.
  */
 async function installRenderCounter(
-  page: Page,
+  page: import('@playwright/test').Page,
   transcriptText?: string,
 ): Promise<void> {
   await page.evaluate(([visibleSelector, allSelector, expected]: [string, string, string | undefined]) => {
@@ -214,9 +214,7 @@ async function installRenderCounter(
     }
 
     const observer = new MutationObserver(records => {
-      if (state.stopped) {
-        return
-      }
+      if (state.stopped) return
       let batchAdded = 0
       for (const record of records) {
         state.mutations += 1
@@ -226,9 +224,7 @@ async function installRenderCounter(
       }
       if (batchAdded > 0) {
         currentBatch += batchAdded
-        if (flushTimer) {
-          clearTimeout(flushTimer)
-        }
+        if (flushTimer) clearTimeout(flushTimer)
         flushTimer = setTimeout(flush, 5)
       }
     })
@@ -270,7 +266,7 @@ async function installRenderCounter(
 
 /** Wait until the ACTIVE chat surface's transcript contains `text`. */
 async function waitForActiveTranscriptText(
-  page: Page,
+  page: import('@playwright/test').Page,
   text: string,
   timeout = 30_000,
 ): Promise<void> {
@@ -287,7 +283,7 @@ async function waitForActiveTranscriptText(
 }
 
 async function waitForActiveTranscriptWithoutText(
-  page: Page,
+  page: import('@playwright/test').Page,
   text: string,
 ): Promise<void> {
   await page.waitForFunction(
@@ -303,13 +299,13 @@ async function waitForActiveTranscriptWithoutText(
 }
 
 /** Stack an empty tab while leaving the current transcript mounted and warm. */
-async function openNewSessionTab(page: Page, priorText: string): Promise<void> {
-  await page.locator('[data-slot="sidebar"] button[aria-label="New session"]').first().click()
+async function openNewSessionTab(page: import('@playwright/test').Page, priorText: string): Promise<void> {
+  await page.locator('[data-slot="sidebar"] button[aria-label="New chat"]').first().click()
   await waitForActiveTranscriptWithoutText(page, priorText)
 }
 
 /** Stop the render counter and return the recorded burst/reconcile counts. */
-async function readRenderCount(page: Page): Promise<{
+async function readRenderCount(page: import('@playwright/test').Page): Promise<{
   bursts: number
   mutations: number
   timeline: number[]
@@ -326,7 +322,7 @@ async function readRenderCount(page: Page): Promise<{
   })
 }
 
-async function observedViewportIsActive(page: Page): Promise<boolean> {
+async function observedViewportIsActive(page: import('@playwright/test').Page): Promise<boolean> {
   return page.evaluate((surfaceSelector: string) => {
     const surfaces = document.querySelectorAll(surfaceSelector)
     const activeViewport = surfaces[surfaces.length - 1]?.querySelector('[data-slot="aui_thread-viewport"]')
@@ -350,7 +346,7 @@ function assertNoRepaint(result: { bursts: number; mutations: number; timeline: 
   ).toBe(0)
 }
 
-test('tab reactivation preserves the mounted transcript without repainting', async (_fixtures, testInfo) => {
+test('tab reactivation preserves the mounted transcript without repainting', async ({}, testInfo) => {
   const page = fixture!.page
 
   // Wait for the sidebar to populate with our seeded session.
