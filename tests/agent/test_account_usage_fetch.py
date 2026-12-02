@@ -207,7 +207,12 @@ def test_render_account_usage_lines_includes_reset_and_provider():
     assert "Credits balance: $9.99" in lines[3]
 
 
-def test_fetch_account_usage_antigravity_renders_weekly_and_five_hour_limits(monkeypatch):
+def test_fetch_account_usage_antigravity_renders_weekly_and_five_hour_limits(request, monkeypatch):
+    import time
+
+    monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
+    request.addfinalizer(time.tzset)  # monkeypatch restores TZ first; re-read it afterwards
     monkeypatch.setattr(
         account_usage,
         "_utc_now",
