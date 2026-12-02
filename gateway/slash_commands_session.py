@@ -1375,7 +1375,8 @@ class GatewaySessionCommandsMixin:
         # Evict so the next turn rebuilds with the right session_id — the cached AIAgent's memory
         # provider cached _session_id at initialize() and would keep writing into the wrong session.
         self._evict_cached_agent(session_key)
-        title = await self.persistence.aio.sessions.get_title(target_id) or name
+        store = self.persistence
+        title = (await store.aio.sessions.get_title(target_id) if store is not None else None) or name
         await self._rename_telegram_topic_after_switch(source, new_entry, title)
         # Count messages for context
         left_notice = (t("gateway.reset.paused_left", count=left_count,
