@@ -497,7 +497,7 @@ async def search_sessions(
 
 
 @manage_router.post("/api/sessions/bulk-delete")
-async def bulk_delete_sessions_endpoint(body: BulkDeleteSessions):
+async def bulk_delete_sessions_endpoint(body: BulkDeleteSessions, request: Request):
     """Delete every session in ``body.ids`` in one transaction (POST: many
     clients refuse a DELETE body).
 
@@ -529,8 +529,61 @@ async def bulk_delete_sessions_endpoint(body: BulkDeleteSessions):
         return outcome.deleted, list(outcome.skipped_guarded)
 
     # skipped: rows a live turn/compression still owns; the UI must keep them listed
-    deleted, skipped = await asyncio.to_thread(_with_db, profile, _delete, read_only=False)
+    try:
+        deleted, skipped = await asyncio.to_thread(_with_db, profile, _delete, read_only=False)
+    except HTTPException as exc:
+        if not _is_owner_conflict(exc):
+            raise
+        unique_ids = list(dict.fromkeys(sid for sid in body.ids or () if isinstance(sid, str) and sid))
+        deleted, skipped = await _delete_via_owner(request, profile, unique_ids)
     return {"ok": True, "deleted": deleted, "skipped_active": skipped}
+
+
+def _is_owner_conflict(exc: HTTPException) -> bool:
+    """The offline bulk path lost the profile lock to a live gateway (see _with_session_maintenance)."""
+    return exc.status_code == 409 and str(exc.detail).startswith("Exclusive maintenance refused")
+
+
+async def _delete_via_owner(request: Request, profile: Optional[str], ids: list[str]) -> tuple[int, list]:
+    """Bulk delete while a gateway owns the profile: one fenced owner mutation per session, the same
+    path as the single-row DELETE. Rows the owner refuses (busy/active) are reported as skipped."""
+    import uuid
+    from hermes_cli.web_server_sessions import _mutate_session_request
+    from session_retention import remove_session_files
+
+    deleted, skipped, removed = 0, [], []
+    for sid in ids:
+        snap = await get_session_mutation_snapshot(sid, request, profile)
+        if not snap["exists"]:
+            continue
+        try:
+            result = await _mutate_session_request(
+                request, profile, sid, request_id=str(uuid.uuid4()),
+                expected_revision=snap["runtime_revision"], expected_generation=snap["runtime_generation"],
+                operation="delete", payload={})
+        except HTTPException as exc:
+            if exc.status_code in (403, 503):
+                raise
+            skipped.append(sid)
+            continue
+        deleted += 1
+        removed.extend(str(x) for x in result.get("deleted_ids") or ())
+    if removed:
+        await asyncio.to_thread(remove_session_files, _session_files_dir(profile), removed)
+    return deleted, skipped
+
+
+def _empty_session_ids(profile: Optional[str]) -> list[str]:
+    """Read-only list of the rows ``delete_empty`` would select (same predicate)."""
+    from hermes_cli.web_server_sessions import _session_db_path_for_profile
+    db = _session_db_path_for_profile(profile)
+    conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=10)
+    try:
+        return [row[0] for row in conn.execute(
+            "SELECT id FROM sessions WHERE message_count = 0 AND ended_at IS NOT NULL AND archived = 0 "
+            "AND NOT EXISTS (SELECT 1 FROM messages WHERE messages.session_id = sessions.id)")]
+    finally:
+        conn.close()
 
 
 @manage_router.post("/api/sessions/import")
@@ -561,7 +614,7 @@ async def count_empty_sessions_endpoint(profile: Optional[str] = None):
 
 
 @manage_router.delete("/api/sessions/empty")
-async def delete_empty_sessions_endpoint(profile: Optional[str] = None):
+async def delete_empty_sessions_endpoint(request: Request, profile: Optional[str] = None):
     """Delete every empty, ended, non-archived session in one transaction.
 
     "Empty" means NO ``messages`` rows at all — a rewound/compacted chat reads
@@ -582,7 +635,13 @@ async def delete_empty_sessions_endpoint(profile: Optional[str] = None):
                                sessions_dir=_session_files_dir(profile))
         return len(removed)
 
-    deleted = await asyncio.to_thread(_with_db, profile, _delete_empty, read_only=False)
+    try:
+        deleted = await asyncio.to_thread(_with_db, profile, _delete_empty, read_only=False)
+    except HTTPException as exc:
+        if not _is_owner_conflict(exc):
+            raise
+        ids = await asyncio.to_thread(_empty_session_ids, profile)
+        deleted, _skipped = await _delete_via_owner(request, profile, ids)
     return {"ok": True, "deleted": deleted}
 
 
@@ -1047,7 +1106,7 @@ async def export_session_endpoint(session_id: str, profile: Optional[str] = None
 
 
 @manage_router.post("/api/sessions/prune")
-async def prune_sessions_endpoint(body: SessionPrune):
+async def prune_sessions_endpoint(body: SessionPrune, request: Request):
     """Delete ended sessions matching filters without blocking the event loop."""
     if body.dry_run:
         return await asyncio.to_thread(_prune_sessions, body)
@@ -1056,4 +1115,14 @@ async def prune_sessions_endpoint(body: SessionPrune):
     body = body.model_copy(update={
         "profile": destructive_profile(body.profile, "POST /api/sessions/prune")})
     from hermes_cli.web_server_sessions import _with_session_maintenance
-    return await asyncio.to_thread(_with_session_maintenance, body.profile, _prune_sessions, body)
+    try:
+        return await asyncio.to_thread(_with_session_maintenance, body.profile, _prune_sessions, body)
+    except HTTPException as exc:
+        if not _is_owner_conflict(exc):
+            raise
+    # A live gateway owns the profile: select with the dry-run preview (same whole-lineage
+    # selection), then delete each row through the owner.
+    preview = await asyncio.to_thread(_prune_sessions, body.model_copy(update={"dry_run": True}))
+    ids = [row["id"] for row in preview.get("sessions") or ()]
+    removed, _skipped = await _delete_via_owner(request, body.profile, ids)
+    return {"ok": True, "removed": removed, "skipped_open": preview.get("skipped_open", 0)}
