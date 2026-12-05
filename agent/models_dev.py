@@ -952,7 +952,8 @@ def get_model_capabilities(
             supports_tools=True,
             supports_vision=False,
             supports_reasoning=(
-                "pro" in model or "opus" in model or "sonnet" in model or "argon" in model
+                "pro" in model or "opus" in model or "sonnet" in model
+                or "argon" in model or "hydrogen" in model or "carbon" in model or "neon" in model
             ),
             context_window=1000000 if "gemini" in model else 200000,
             max_output_tokens=8192,

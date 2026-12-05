@@ -245,7 +245,7 @@ class TestAntigravityModelCatalog:
         from agent.antigravity_code_assist import parse_agent_model_ids
 
         payload = {
-            "defaultAgentModelId": "gemini-3-flash-agent",
+            "defaultAgentModelId": "gemini-4-hydrogen-medium",
             "agentModelSorts": [
                 {
                     "displayName": "Experimental",
@@ -254,26 +254,69 @@ class TestAntigravityModelCatalog:
                 {
                     "displayName": "Recommended",
                     "modelIds": [
-                        "gemini-3-flash-agent",
-                        "gemini-3.5-flash-low",
-                        "gemini-3.1-pro-high",
-                        "gemini-pro-agent",
-                        "claude-sonnet-4-6",
+                        "gemini-4-neon-medium",
+                        "gemini-4-hydrogen-medium",
+                        "gemini-pro-orchestrator-neon",
+                        "gemini-3.8-flash-medium",
+                        "claude-sonnet-5-5-medium",
+                        "gpt-oss-120b-medium",
                     ],
                 },
             ],
-            "models": [{"id": "gpt-oss-120b-medium"}],
         }
 
-        # Les IDs upstream reels sont exposes tels quels (pas de renommage);
-        # alias gemini-3.1-pro-high vers gemini-pro-agent applique au dispatch.
         assert parse_agent_model_ids(payload) == [
-            "gemini-3-flash-agent",
-            "gemini-3.5-flash-low",
-            "gemini-3.1-pro-high",
-            "gemini-pro-agent",
-            "claude-sonnet-4-6",
+            "gemini-4-neon-medium",
+            "gemini-4-hydrogen-medium",
+            "gemini-pro-orchestrator-neon",
+            "claude-sonnet-5-5-medium",
+            "gpt-oss-120b-medium",
         ]
+
+    def test_parse_agent_model_ids_excludes_upstream_deprecated_ids(self):
+        from agent.antigravity_code_assist import parse_agent_model_ids
+
+        payload = {
+            "agentModelSorts": [{
+                "displayName": "Recommended",
+                "groups": [{"modelIds": ["gemini-4-neon-medium", "gemini-4-hydrogen-low"]}],
+            }],
+            "deprecatedModelIds": {
+                "gemini-4-hydrogen-low": {"newModelId": "gemini-4-hydrogen-medium"},
+            },
+        }
+
+        assert parse_agent_model_ids(payload) == ["gemini-4-neon-medium"]
+
+    def test_antigravity_catalog_hides_flash_and_carbon_models(self):
+        from agent.antigravity_code_assist import DEFAULT_AGENT_MODEL_IDS, parse_agent_model_ids
+
+        payload = {
+            "agentModelSorts": [{
+                "displayName": "Recommended",
+                "groups": [{"modelIds": [
+                    "gemini-3.8-flash-medium",
+                    "gemini-4-carbon-medium",
+                    "gemini-pro-orchestrator",
+                    "gemini-4-neon-medium",
+                    "gemini-pro-orchestrator-neon",
+                ]}],
+            }],
+        }
+
+        expected = ["gemini-4-neon-medium", "gemini-pro-orchestrator-neon"]
+        assert parse_agent_model_ids(payload) == expected
+        assert not any("flash" in model.lower() for model in DEFAULT_AGENT_MODEL_IDS)
+        assert not any("carbon" in model.lower() for model in DEFAULT_AGENT_MODEL_IDS)
+
+    def test_empty_live_catalog_does_not_restore_deprecated_fallbacks(self):
+        from agent.antigravity_code_assist import DEFAULT_AGENT_MODEL_IDS, parse_agent_model_ids
+
+        payload = {
+            "deprecatedModelIds": {model_id: {} for model_id in DEFAULT_AGENT_MODEL_IDS},
+        }
+
+        assert parse_agent_model_ids(payload) == []
 
     def test_headers_include_antigravity_metadata(self):
         from agent.antigravity_code_assist import build_headers
@@ -391,27 +434,21 @@ class TestAntigravityRegistration:
     def test_provider_model_ids_merges_partial_live_antigravity_catalog(self, monkeypatch):
         from hermes_cli import models
 
+        curated_only_model = models._PROVIDER_MODELS["google-antigravity"][0]
         live_only_model = "agy-live-catalog-only-model"
         monkeypatch.setattr(
             models,
             "_fetch_antigravity_models",
             lambda force_refresh=False: [
-                "gemini-3.6-flash-high",
-                "claude-sonnet-4-6",
                 live_only_model,
             ],
         )
 
         model_ids = models.provider_model_ids("agy")
 
-        assert {
-            "gemini-3.8-flash-high",
-            "gemini-3.8-flash-medium",
-            "gemini-3.8-flash-low",
-            live_only_model,
-        }.issubset(model_ids)
-        assert model_ids.count("gemini-3.6-flash-high") == 1
-        assert model_ids.count("claude-sonnet-4-6") == 1
+        assert curated_only_model in model_ids
+        assert live_only_model in model_ids
+        assert model_ids.count(live_only_model) == 1
 
     def test_oauth_capable_set_includes_antigravity(self):
         from hermes_cli.auth_commands import _OAUTH_CAPABLE_PROVIDERS

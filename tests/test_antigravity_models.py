@@ -5,31 +5,25 @@ from agent.gemini_cloudcode_adapter import _resolve_antigravity_model_id
 from hermes_cli.models import _PROVIDER_MODELS
 
 
-def test_antigravity_catalog_exposes_user_visible_tiers():
+def test_antigravity_catalog_has_unique_nonempty_ids():
     models = _PROVIDER_MODELS["google-antigravity"]
 
-    # Current Agy tiers, exactly as `agy models` reports them.
-    assert "gemini-4-argon-high" in models
-    assert "gemini-4-argon-medium" in models
-    assert "gemini-4-argon-low" in models
-    assert "gemini-3.8-flash-high" in models
-    assert "gemini-3.8-flash-medium" in models
-    assert "gemini-3.8-flash-low" in models
-
-    # Superseded flash tiers must not clutter the picker; live discovery can still
-    # re-add them for accounts that expose them.
-    for retired in (
-        "gemini-3.7-flash-high", "gemini-3.7-flash-medium", "gemini-3.7-flash-low",
-        "gemini-3.6-flash-high", "gemini-3.6-flash-medium", "gemini-3.6-flash-low",
-        "gemini-3.5-flash-low", "gemini-3.5-flash-extra-low",
-        "gemini-3-flash-agent", "gemini-pro-agent", "gemini-3.1-pro-high",
-    ):
-        assert retired not in models
+    assert models
+    assert all(isinstance(model, str) and model for model in models)
+    assert len(models) == len(set(models))
+    assert not any("flash" in model.lower() for model in models)
+    assert not any(model.startswith("gemini-4-carbon-") for model in models)
+    assert "gemini-pro-orchestrator" not in models
 
 
-def test_antigravity_argon_tiers_pass_through():
+def test_current_gemini_tier_ids_pass_through():
     # Tier ids encode the thinking level; the upstream wire id is identical.
-    for tier in ("gemini-4-argon-high", "gemini-4-argon-medium", "gemini-4-argon-low"):
+    for tier in (
+        "gemini-4-neon-medium",
+        "gemini-4-argon-high", "gemini-4-argon-medium", "gemini-4-argon-low",
+        "gemini-4-hydrogen-xhigh", "gemini-4-hydrogen-high", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-low",
+        "gemini-pro-orchestrator-neon", "gemini-pro-orchestrator-argon",
+    ):
         assert _resolve_antigravity_model_id(tier) == tier
 
 
@@ -48,7 +42,7 @@ def test_antigravity_pro_tiers_pass_through():
     assert _resolve_antigravity_model_id("gemini-pro-agent") == "gemini-pro-agent"
 
 
-def test_antigravity_live_agent_model_groups_are_parsed_and_canonicalized():
+def test_antigravity_live_agent_model_groups_preserve_ids_and_filter_noise():
     payload = {
         "agentModelSorts": [
             {
@@ -56,25 +50,26 @@ def test_antigravity_live_agent_model_groups_are_parsed_and_canonicalized():
                 "groups": [
                     {
                         "modelIds": [
-                            "gemini-3.5-flash-low",
-                            "gemini-3-flash-agent",
-                            "gemini-3.5-flash-extra-low",
-                            "gemini-3.1-pro-low",
-                            "gemini-pro-agent",
+                            "gemini-4-neon-medium",
+                            "gemini-4-hydrogen-medium",
+                            "gemini-pro-orchestrator-neon",
+                            "gemini-3.8-flash-medium",
                             "chat_23310",
                             "tab_flash_lite_preview",
+                            "gemini-4-carbon-disabled",
                         ]
                     }
                 ],
             }
-        ]
+        ],
+        "models": {
+            "gemini-4-carbon-disabled": {"disabled": True},
+        },
     }
 
     # parse_agent_model_ids returns the real upstream IDs directly (no renaming)
     assert parse_agent_model_ids(payload) == [
-        "gemini-3.5-flash-low",
-        "gemini-3-flash-agent",
-        "gemini-3.5-flash-extra-low",
-        "gemini-3.1-pro-low",
-        "gemini-pro-agent",
+        "gemini-4-neon-medium",
+        "gemini-4-hydrogen-medium",
+        "gemini-pro-orchestrator-neon",
     ]

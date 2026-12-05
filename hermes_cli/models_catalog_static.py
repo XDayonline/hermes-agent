@@ -238,14 +238,14 @@ _PROVIDER_MODELS: dict[str, list[str]] = _CuratedCatalog({
     "openai-codex": _codex_curated_models(),
     "xai-oauth": _xai_finalize_catalog(list(_XAI_STATIC_FALLBACK)),
     "google-antigravity": [
-        "gemini-4-argon-high", "gemini-4-argon-medium", "gemini-4-argon-low",
-        "gemini-3.8-flash-high", "gemini-3.8-flash-medium", "gemini-3.8-flash-low",
-        "claude-opus-5-5-high", "claude-opus-5-5-medium", "claude-opus-5-5-low",
-        "claude-sonnet-5-5-high", "claude-sonnet-5-5-medium", "claude-sonnet-5-5-low",
+        # Keep only selected Gemini families; deprecatedModelIds are filtered live.
+        "gemini-4-neon-high", "gemini-4-neon-xhigh", "gemini-4-neon-medium", "gemini-4-neon-low",
+        "gemini-4-argon-medium", "gemini-4-argon-high", "gemini-4-argon-low",
+        "gemini-4-hydrogen-high", "gemini-4-hydrogen-xhigh", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-low",
+        "gemini-pro-orchestrator-neon", "gemini-pro-orchestrator-argon",
+        "claude-opus-5-5-low", "claude-opus-5-5-medium", "claude-opus-5-5-high",
+        "claude-sonnet-5-5-low", "claude-sonnet-5-5-medium", "claude-sonnet-5-5-high",
         "gpt-oss-120b-medium",
-        # Anything older (flash 3.7/3.6/3.5, 3.1 pro) stays reachable only when the
-        # account's live Code Assist list still exposes it; dispatch aliases in
-        # agent/gemini_cloudcode_adapter.py keep pinned configs working.
     ],
     "zai": [
         "glm-5.3", "glm-5.3-flash", "glm-5.2", "glm-5.1", "glm-5", "glm-5v-turbo", "glm-5-turbo",

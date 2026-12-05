@@ -39,13 +39,13 @@ ANTIGRAVITY_USER_AGENT = "antigravity/cli/1.4.12 windows/amd64"
 ANTIGRAVITY_X_GOOG_API_CLIENT = "google-cloud-sdk vscode_cloudshelleditor/0.1"
 
 DEFAULT_AGENT_MODEL_IDS = [
-    "gemini-3.5-flash-extra-low",
-    "gemini-3.5-flash-low",
-    "gemini-3-flash-agent",
-    "gemini-3.1-pro-low",
-    "gemini-pro-agent",
-    "claude-sonnet-4-6",
-    "claude-opus-4-6-thinking",
+    "gemini-4-neon-medium",
+    "gemini-4-argon-medium",
+    "gemini-4-hydrogen-medium",
+    "gemini-pro-orchestrator-neon",
+    "gemini-pro-orchestrator-argon",
+    "claude-opus-5-5-medium",
+    "claude-sonnet-5-5-medium",
     "gpt-oss-120b-medium",
 ]
 
@@ -261,15 +261,29 @@ def _raw_model_ids(payload: dict[str, Any]) -> list[str]:
     return ids
 
 
-def filter_agent_model_ids(ids: Iterable[str]) -> list[str]:
+def filter_agent_model_ids(
+    ids: Iterable[str],
+    models_meta: Optional[dict[str, Any]] = None,
+    deprecated_model_ids: Optional[dict[str, Any]] = None,
+) -> list[str]:
     seen: set[str] = set()
     filtered: list[str] = []
     raw = [str(mid).strip() for mid in ids if str(mid).strip()]
     for mid in raw:
         if mid in seen:
             continue
-        if mid.startswith(("chat_", "tab_")):
+        # Keep the picker focused on the currently selected Gemini families.
+        # The unqualified orchestrator is the Carbon variant.
+        if "flash" in mid.lower() or mid.startswith("gemini-4-carbon-") or mid == "gemini-pro-orchestrator":
             continue
+        if mid.startswith(("chat_", "tab_")) or mid.endswith("-disabled"):
+            continue
+        if isinstance(deprecated_model_ids, dict) and mid in deprecated_model_ids:
+            continue
+        if isinstance(models_meta, dict):
+            meta = models_meta.get(mid)
+            if isinstance(meta, dict) and meta.get("disabled") is True:
+                continue
         seen.add(mid)
         filtered.append(mid)
     return filtered
@@ -292,10 +306,20 @@ def parse_agent_model_ids(payload: dict[str, Any]) -> list[str]:
         ordered.extend(DEFAULT_AGENT_MODEL_IDS)
         ordered.extend(_raw_model_ids(payload))
 
-    filtered = filter_agent_model_ids(ordered)
+    models_meta = payload.get("models") if isinstance(payload.get("models"), dict) else None
+    deprecated_model_ids = payload.get("deprecatedModelIds")
+    filtered = filter_agent_model_ids(
+        ordered,
+        models_meta,
+        deprecated_model_ids if isinstance(deprecated_model_ids, dict) else None,
+    )
     if filtered:
         return filtered
-    return list(DEFAULT_AGENT_MODEL_IDS)
+    return filter_agent_model_ids(
+        DEFAULT_AGENT_MODEL_IDS,
+        models_meta,
+        deprecated_model_ids if isinstance(deprecated_model_ids, dict) else None,
+    )
 
 # retrieve_user_quota_antigravity — for /quota command
 # ---------------------------------------------------------------------------
