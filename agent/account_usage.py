@@ -1,11 +1,8 @@
 from __future__ import annotations
 
 import logging
-import math
-import os
-import time
-from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
 import httpx
@@ -74,13 +71,10 @@ def _title_case_slug(value: Optional[str]) -> Optional[str]:
 
 
 def _parse_dt(value: Any) -> Optional[datetime]:
-    if value is None:
+    if value in {None, ""}:
         return None
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        try:
-            return datetime.fromtimestamp(float(value), tz=UTC)
-        except (TypeError, ValueError, OverflowError, OSError):
-            return None
+    if isinstance(value, (int, float)):
+        return datetime.fromtimestamp(float(value), tz=UTC)
     if not isinstance(value, str) or not (text := value.strip()):
         return None
     text = text[:-1] + "+00:00" if text.endswith("Z") else text
@@ -635,203 +629,9 @@ def _fetch_openrouter_account_usage(base_url: Optional[str], api_key: Optional[s
     return _snapshot("openrouter", "credits_api", windows, details)
 
 
-def _fetch_deepseek_account_usage(
-    base_url: Optional[str], api_key: Optional[str]
-) -> Optional[AccountUsageSnapshot]:
-    """Fetch DeepSeek balance using the configured runtime credential."""
-    runtime = resolve_runtime_provider(
-        requested="deepseek",
-        explicit_base_url=base_url,
-        explicit_api_key=api_key,
-    )
-    token = str(runtime.get("api_key", "") or "").strip()
-    if not token:
-        return None
-    runtime_base_url = str(runtime.get("base_url", "") or "").strip().rstrip("/")
-    if runtime_base_url.lower().endswith("/v1"):
-        runtime_base_url = runtime_base_url[:-3]
-    balance_url = f"{runtime_base_url}/user/balance" if runtime_base_url else "https://api.deepseek.com/user/balance"
-    headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
-    with httpx.Client(timeout=10.0) as client:
-        response = client.get(balance_url, headers=headers)
-        response.raise_for_status()
-    payload = response.json() or {}
-    details: list[str] = []
-    for balance in payload.get("balance_infos") or ():
-        if not isinstance(balance, dict):
-            continue
-        currency = str(balance.get("currency") or "").strip().upper()
-        total = balance.get("total_balance")
-        if not currency or total is None:
-            continue
-        symbol = "¥" if currency == "CNY" else "$"
-        details.append(f"Balance ({currency}): {symbol}{total}")
-    if not details and payload.get("is_available") is not None:
-        status = "Available" if payload.get("is_available") else "Low balance"
-        details.append(f"Status: {status}")
-    if not details:
-        return None
-    return AccountUsageSnapshot(
-        provider="deepseek",
-        source="balance_api",
-        fetched_at=_utc_now(),
-        details=tuple(details),
-    )
-
-
-def _is_finite_num(value: Any) -> TypeGuard[float]:
-    """Reject malformed Antigravity quota fractions, including bool, NaN, and infinities."""
-    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
-
-
-def _antigravity_details_from_quota_summary(payload: dict[str, Any]) -> list[str]:
-    if not isinstance(payload, dict):
-        return []
-    raw_groups = payload.get("groups")
-    if not isinstance(raw_groups, list):
-        return []
-
-    details: list[str] = []
-    for group in raw_groups:
-        if not isinstance(group, dict):
-            continue
-        group_name = str(group.get("displayName") or "").strip()
-        buckets = group.get("buckets")
-        if not group_name or not isinstance(buckets, list):
-            continue
-
-        group_details: list[str] = []
-        for bucket in buckets:
-            if not isinstance(bucket, dict):
-                continue
-            remaining = bucket.get("remainingFraction")
-            if not _is_finite_num(remaining):
-                continue
-            label = str(bucket.get("displayName") or bucket.get("window") or "Quota").strip()
-            percent = round(max(0.0, min(1.0, float(remaining))) * 100)
-            group_details.extend((f"  {label}", f"    {percent}% left"))
-            reset_at = _parse_dt(bucket.get("resetTime"))
-            if reset_at is not None:
-                group_details.append(f"    Resets {_format_reset(reset_at)}")
-
-        if group_details:
-            details.append(group_name)
-            details.extend(group_details)
-    return details
-
-
-def _fetch_antigravity_account_usage(
-    base_url: Optional[str] = None, api_key: Optional[str] = None
-) -> Optional[AccountUsageSnapshot]:
-    runtime = resolve_runtime_provider(requested="google-antigravity")
-    access_token = str(runtime.get("api_key", "") or "").strip()
-    if not access_token:
-        return None
-    project_id = str(runtime.get("project_id", "") or "").strip()
-
-    try:
-        from agent.antigravity_code_assist import retrieve_user_quota_summary_antigravity
-
-        payload = retrieve_user_quota_summary_antigravity(
-            access_token,
-            project_id=project_id,
-        )
-    except Exception:
-        logger.debug("quota ▸ Google Antigravity lookup failed", exc_info=True)
-        return AccountUsageSnapshot(
-            provider="google-antigravity",
-            source="oauth_quota_summary_api",
-            fetched_at=_utc_now(),
-            unavailable_reason="Quota lookup failed.",
-        )
-
-    details = _antigravity_details_from_quota_summary(payload)
-    if not details:
-        return AccountUsageSnapshot(
-            provider="google-antigravity",
-            source="oauth_quota_summary_api",
-            fetched_at=_utc_now(),
-            unavailable_reason="No quota groups reported.",
-        )
-    return AccountUsageSnapshot(
-        provider="google-antigravity",
-        source="oauth_quota_summary_api",
-        fetched_at=_utc_now(),
-        details=tuple(details),
-    )
-
-
-def _parse_opencode_go_window(html: str, field: str) -> Optional[tuple[float, float]]:
-    """Extract usage percentage and reset seconds from the Go dashboard payload."""
-    import re
-
-    patterns = (
-        rf"{field}:\$R\[\d+\]=\{{[^}}]*usagePercent:(-?\d+(?:\.\d+)?)[^}}]*resetInSec:(-?\d+(?:\.\d+)?)[^}}]*\}}",
-        rf"{field}:\$R\[\d+\]=\{{[^}}]*resetInSec:(-?\d+(?:\.\d+)?)[^}}]*usagePercent:(-?\d+(?:\.\d+)?)[^}}]*\}}",
-    )
-    for index, pattern in enumerate(patterns):
-        match = re.search(pattern, html)
-        if not match:
-            continue
-        first, second = (max(0.0, float(value)) for value in match.groups())
-        return (first, second) if index == 0 else (second, first)
-    return None
-
-
-def _fetch_opencode_go_quota(
-    base_url: Optional[str] = None, api_key: Optional[str] = None
-) -> Optional[AccountUsageSnapshot]:
-    """Read local OpenCode Go subscription limits from its authenticated dashboard."""
-    workspace_id = os.getenv("OPENCODE_GO_WORKSPACE_ID", "").strip()
-    auth_cookie = os.getenv("OPENCODE_GO_AUTH_COOKIE", "").strip()
-    if not workspace_id or not auth_cookie:
-        return None
-
-    from urllib.parse import quote
-
-    url = f"https://opencode.ai/workspace/{quote(workspace_id)}/go"
-    headers = {
-        "User-Agent": "hermes-agent/1.0",
-        "Accept": "text/html",
-        "Cookie": f"auth={auth_cookie}",
-    }
-    try:
-        response = httpx.get(url, headers=headers, timeout=10.0, follow_redirects=True)
-        response.raise_for_status()
-    except Exception:
-        logger.debug("quota ▸ OpenCode Go dashboard lookup failed", exc_info=True)
-        return None
-
-    fetched_at = _utc_now()
-    windows: list[AccountUsageWindow] = []
-    for field, label in (("rollingUsage", "5h"), ("weeklyUsage", "Weekly"), ("monthlyUsage", "Monthly")):
-        parsed = _parse_opencode_go_window(response.text, field)
-        if parsed is None:
-            continue
-        used_percent, reset_seconds = parsed
-        windows.append(
-            AccountUsageWindow(
-                label=label,
-                used_percent=min(100.0, used_percent),
-                reset_at=fetched_at + timedelta(seconds=reset_seconds),
-            )
-        )
-    if not windows:
-        return None
-    return AccountUsageSnapshot(
-        provider="opencode-go",
-        source="dashboard_scrape",
-        fetched_at=fetched_at,
-        windows=tuple(windows),
-    )
-
-
 _USAGE_FETCHERS: dict[str, Callable[[Optional[str], Optional[str]], Optional[AccountUsageSnapshot]]] = {
     "openai-codex": _fetch_codex_account_usage, "anthropic": _fetch_anthropic_account_usage,
     "openrouter": _fetch_openrouter_account_usage,
-    "deepseek": _fetch_deepseek_account_usage,
-    "google-antigravity": _fetch_antigravity_account_usage,
-    "opencode-go": _fetch_opencode_go_quota,
 }
 
 # Picker per-credential variants: same parsers/fetch shape, but a failure is never repaired by
