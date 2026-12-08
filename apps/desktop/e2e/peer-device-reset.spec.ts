@@ -150,7 +150,6 @@ async function newSession(page: Page, label: string): Promise<void> {
 
 const peerTest = test.extend<{ gateways: { app: ElectronApplication; source: Page } }>({
   // Playwright requires object destructuring even for a fixture with no dependencies.
-  // eslint-disable-next-line no-empty-pattern
   gateways: async ({}, runTest, info) => {
     const local = createSandbox('peer-local')
     const remote = createSandbox('peer-remote')

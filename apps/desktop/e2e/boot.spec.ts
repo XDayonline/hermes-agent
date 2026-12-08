@@ -1,3 +1,8 @@
+import {
+  type MockBackendFixture,
+  setupMockBackend,
+  waitForAppReady,
+} from './fixtures'
 /**
  * E2E smoke tests for the dev-mode desktop app.
  *
@@ -11,11 +16,6 @@
  * Run from the nix devshell:
  *   pnpm exec playwright test e2e/boot.spec.ts --reporter=list
  */
-import {
-  type MockBackendFixture,
-  setupMockBackend,
-  waitForAppReady,
-} from './fixtures'
 import { expect, test } from './test'
 import { expectVisualSnapshot } from './visual-snapshot'
 
